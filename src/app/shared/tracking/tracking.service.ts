@@ -2,6 +2,18 @@ import { Injectable, inject, isDevMode } from '@angular/core';
 import { Router, NavigationEnd } from '@angular/router';
 import { filter } from 'rxjs/operators';
 
+export interface GeoLocationData {
+  user_city?: string;
+  user_region?: string;
+  user_country?: string;
+}
+
+declare global {
+  interface Window {
+    dataLayer?: Record<string, unknown>[];
+  }
+}
+
 @Injectable({
   providedIn: 'root',
 })
@@ -10,9 +22,14 @@ export class TrackingService {
 
   private readonly COOKIE_NAME = 'idc_visitor_id';
   private readonly COOKIE_DAYS = 90;
+  private readonly GEO_STORAGE_KEY = 'idc_geo_location';
+  private readonly GEO_ENDPOINT = '/api/geo';
+  private readonly GEO_FALLBACK_ENDPOINT = 'https://ipapi.co/json/';
 
   private initialized = false;
   private pageViewsInitialized = false;
+  private geoFetchPromise: Promise<GeoLocationData> | null = null;
+  private cachedGeo: GeoLocationData = {};
 
   /** Nome do evento do dataLayer por categoria de elemento (accordion é tratado à parte). */
   private readonly EVENT_BY_CATEGORY: Record<string, string> = {
@@ -53,8 +70,169 @@ export class TrackingService {
     return newUuid;
   }
 
+  private cleanGeoValue(value?: string): string | undefined {
+    if (!value) return undefined;
+    try {
+      const decoded = decodeURIComponent(value).trim();
+      return decoded || undefined;
+    } catch {
+      const trimmed = value.trim();
+      return trimmed || undefined;
+    }
+  }
+
+  private async fetchGeoFromUrl(url: string): Promise<GeoLocationData | null> {
+    const response = await fetch(url, { cache: 'no-store' });
+    if (!response.ok) {
+      return null;
+    }
+
+    const raw = (await response.json()) as {
+      city?: string;
+      region?: string;
+      region_code?: string;
+      country?: string;
+      country_code?: string;
+      user_city?: string;
+      user_region?: string;
+      user_country?: string;
+    };
+
+    const normalized: GeoLocationData = {
+      user_city: this.cleanGeoValue(raw.user_city || raw.city),
+      user_region: this.cleanGeoValue(raw.user_region || raw.region_code || raw.region),
+      user_country: this.cleanGeoValue(raw.user_country || raw.country_code || raw.country),
+    };
+
+    if (!normalized.user_city && !normalized.user_region && !normalized.user_country) {
+      return null;
+    }
+
+    return normalized;
+  }
+
   /**
-   * Inicializa o DataLayer e o rastreamento global de cliques.
+   * Lê geolocalização salva na sessão ou consulta o endpoint /api/geo
+   * (com fallback para API pública de GeoIP) e publica `geo_location_loaded` no dataLayer.
+   */
+  private async resolveGeoLocation(visitorId: string): Promise<GeoLocationData> {
+    if (Object.keys(this.cachedGeo).length > 0) {
+      return this.cachedGeo;
+    }
+
+    try {
+      const fromStorage = sessionStorage.getItem(this.GEO_STORAGE_KEY);
+      if (fromStorage) {
+        const parsed = JSON.parse(fromStorage) as GeoLocationData;
+        if (parsed && (parsed.user_city || parsed.user_region || parsed.user_country)) {
+          this.cachedGeo = parsed;
+
+          window.dataLayer?.push({
+            event: 'geo_location_loaded',
+            visitor_id: visitorId,
+            ...this.cachedGeo,
+          });
+
+          return this.cachedGeo;
+        }
+      }
+    } catch {
+      // Ignora erro de acesso ao sessionStorage (ex.: modo restrito)
+    }
+
+    if (this.geoFetchPromise) {
+      return this.geoFetchPromise;
+    }
+
+    this.geoFetchPromise = (async () => {
+      try {
+        let normalized: GeoLocationData | null = null;
+
+        try {
+          normalized = await this.fetchGeoFromUrl(this.GEO_ENDPOINT);
+        } catch {
+          normalized = null;
+        }
+
+        if (!normalized) {
+          try {
+            normalized = await this.fetchGeoFromUrl(this.GEO_FALLBACK_ENDPOINT);
+          } catch {
+            normalized = null;
+          }
+        }
+
+        if (!normalized) {
+          return {};
+        }
+
+        this.cachedGeo = normalized;
+
+        try {
+          sessionStorage.setItem(this.GEO_STORAGE_KEY, JSON.stringify(normalized));
+        } catch {
+          // Ignora erro ao gravar no sessionStorage
+        }
+
+        const geoEvent = {
+          event: 'geo_location_loaded',
+          visitor_id: visitorId,
+          ...normalized,
+        };
+
+        if (isDevMode()) {
+          console.log('GEO LOCATION:', geoEvent);
+        }
+
+        window.dataLayer?.push(geoEvent);
+
+        return normalized;
+      } catch (error) {
+        if (isDevMode()) {
+          console.warn('Falha ao obter geolocalização:', error);
+        }
+        return {};
+      } finally {
+        this.geoFetchPromise = null;
+      }
+    })();
+
+    return this.geoFetchPromise;
+  }
+
+  /**
+   * Permite atualizar manualmente a cidade caso venha de outro ponto
+   * (ex.: seleção de cidade/unidade ou preenchimento de CEP).
+   */
+  setUserLocation(location: GeoLocationData, pushEvent = true): void {
+    this.cachedGeo = {
+      ...this.cachedGeo,
+      ...location,
+    };
+
+    try {
+      sessionStorage.setItem(this.GEO_STORAGE_KEY, JSON.stringify(this.cachedGeo));
+    } catch {
+      // Ignora erro ao gravar no sessionStorage
+    }
+
+    if (pushEvent) {
+      const payload = {
+        event: 'geo_location_updated',
+        visitor_id: this.getOrCreateVisitorId(),
+        ...this.cachedGeo,
+      };
+
+      if (isDevMode()) {
+        console.log('GEO LOCATION UPDATED:', payload);
+      }
+
+      window.dataLayer?.push(payload);
+    }
+  }
+
+  /**
+   * Inicializa o DataLayer, busca a localização e inicia o rastreamento global de cliques.
    */
   init(): void {
     if (this.initialized) return;
@@ -68,6 +246,8 @@ export class TrackingService {
     if (isDevMode()) {
       console.log('DataLayer inicializado:', window.dataLayer);
     }
+
+    void this.resolveGeoLocation(visitorId);
 
     document.addEventListener(
       'click',
@@ -87,13 +267,17 @@ export class TrackingService {
 
     this.router.events
       .pipe(filter((event): event is NavigationEnd => event instanceof NavigationEnd))
-      .subscribe((event) => {
+      .subscribe(async (event) => {
+        const visitorId = this.getOrCreateVisitorId();
+        const geo = await this.resolveGeoLocation(visitorId);
+
         const pageView = {
           event: 'page_view',
-          visitor_id: this.getOrCreateVisitorId(),
+          visitor_id: visitorId,
           page_location: window.location.href,
           page_path: event.urlAfterRedirects,
           page_title: document.title,
+          ...geo,
         };
 
         if (isDevMode()) {
@@ -144,12 +328,6 @@ export class TrackingService {
 
     const pageSection = rawSection ? this.slug(rawSection) : 'unknown';
 
-    // [COMENTADO PARA TESTE] Gera o valor de page_section_title a partir do atributo ou do primeiro h1/h2 do container:
-    // const pageSectionTitle =
-    //   container?.getAttribute('data-tracking-section-title') ||
-    //   container?.querySelector('h1, h2')?.textContent?.replace(/\s+/g, ' ').trim() ||
-    //   undefined;
-
     // 2. Classificação do elemento
     const anchor = element instanceof HTMLAnchorElement ? element : null;
 
@@ -196,10 +374,9 @@ export class TrackingService {
     // 3. Dados do evento (sem os campos que dependem do estado do accordion)
     const baseData = {
       visitor_id: visitorId,
+      ...this.cachedGeo,
 
       page_section: pageSection,
-      // [COMENTADO PARA TESTE] Propriedade enviada ao dataLayer nos eventos de clique:
-      // page_section_title: pageSectionTitle,
       element_category: category,
 
       element_type: element.tagName.toLowerCase(),
@@ -214,8 +391,6 @@ export class TrackingService {
           .replace(/\s+/g, ' ')
           .trim()
           .slice(0, 100) || undefined,
-
-      // element_id: element.id || undefined,
 
       // Sem query string (ex.: ?text= do wa.me) para reduzir cardinalidade.
       element_url: url ? (isHttp ? url.origin + url.pathname : anchor!.href) : undefined,
