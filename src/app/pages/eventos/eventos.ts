@@ -59,7 +59,7 @@ export class Eventos implements OnInit {
     {
       id: 'culto-celebracao-garopaba',
       day: 'DOM',
-      time: '9h30',
+      time: '19h',
       frequency: 'Todos os domingos',
       title: 'Culto de Celebração',
       address: 'Rua Pinguirito, 41 - Garopaba - SC',
@@ -81,7 +81,7 @@ export class Eventos implements OnInit {
     {
       id: 'culto-jovem-garopaba',
       day: 'SÁB',
-      time: '19h30',
+      time: '119h',
       frequency: 'Aos sábados',
       title: 'Culto Jovem',
       address: 'Rua Pinguirito, 41 - Garopaba - SC',
@@ -176,7 +176,7 @@ export class Eventos implements OnInit {
   }
 
   /**
-   * Converte horários como 9h30 e 19h para o formato 09:30 e 19:00.
+   * Converte horários como 19h e 19h para o formato 09:30 e 19:00.
    */
   private formatarHoraSchema(hora: string): string {
     const resultado = hora.match(/^(\d{1,2})h(?:(\d{2}))?$/i);

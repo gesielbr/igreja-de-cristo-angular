@@ -79,9 +79,9 @@ export const EVENTS_CTA: CtaAsideSection[] = [
     id: 'cta-eventos-encontros',
     links: [
       {
-        label: 'Domingo · 9h30',
+        label: 'Domingo · 19h',
         href: '/eventos/domingo',
-        ariaLabel: 'Domingo · 9h30: culto de domingo',
+        ariaLabel: 'Domingo · 19h: culto de domingo',
         icon: 'bi-calendar-event',
         variant: 'outline',
       },

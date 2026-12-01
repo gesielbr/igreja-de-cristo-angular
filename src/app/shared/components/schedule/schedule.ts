@@ -19,7 +19,7 @@ export class Schedule {
     {
       day: 'Domingo',
       meeting: 'Culto de Celebração',
-      time: '9h30',
+      time: '19h',
       location: 'Rua Pinguirito, 41 - Garopaba - SC',
     },
     {

@@ -24,3 +24,13 @@
 .nav-link {
   --bs-nav-link-padding-y: 0.35rem;
 }
+
+.logo-sidebar-desktop {
+  height: auto;
+  max-height: 80px;
+}
+
+.logo-sidebar-mobile {
+  max-height: 64px;
+  width: auto;
+}

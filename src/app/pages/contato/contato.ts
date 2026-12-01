@@ -234,7 +234,7 @@ export class Contato implements OnInit {
       id: 'schedule',
       icon: 'bi bi-clock-fill text-gold',
       label: 'Horários',
-      value: 'Domingo · 9h30 · Quarta-feira · 19h',
+      value: 'Domingo · 19h · Quarta-feira · 19h',
     },
   ];
 }
