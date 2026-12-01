@@ -144,10 +144,11 @@ export class TrackingService {
 
     const pageSection = rawSection ? this.slug(rawSection) : 'unknown';
 
-    const pageSectionTitle =
-      container?.getAttribute('data-tracking-section-title') ||
-      container?.querySelector('h1, h2')?.textContent?.replace(/\s+/g, ' ').trim() ||
-      undefined;
+    // [COMENTADO PARA TESTE] Gera o valor de page_section_title a partir do atributo ou do primeiro h1/h2 do container:
+    // const pageSectionTitle =
+    //   container?.getAttribute('data-tracking-section-title') ||
+    //   container?.querySelector('h1, h2')?.textContent?.replace(/\s+/g, ' ').trim() ||
+    //   undefined;
 
     // 2. Classificação do elemento
     const anchor = element instanceof HTMLAnchorElement ? element : null;
@@ -190,29 +191,16 @@ export class TrackingService {
       category = 'button';
     }
 
-    // aria-expanded é lido ANTES do toggle (listener em captura): o novo estado é o inverso.
-    const willExpand = ariaExpanded === 'false';
-
-    const eventName =
-      category === 'accordion'
-        ? willExpand
-          ? 'abertura_accordion'
-          : 'fechamento_accordion'
-        : this.EVENT_BY_CATEGORY[category];
-
     const isHttp = protocol.startsWith('http');
 
-    // 3. Dados do evento
-    const eventData = {
-      event: eventName,
+    // 3. Dados do evento (sem os campos que dependem do estado do accordion)
+    const baseData = {
       visitor_id: visitorId,
 
       page_section: pageSection,
-      page_section_title: pageSectionTitle,
+      // [COMENTADO PARA TESTE] Propriedade enviada ao dataLayer nos eventos de clique:
+      // page_section_title: pageSectionTitle,
       element_category: category,
-
-      accordion_state:
-        category === 'accordion' ? (willExpand ? 'expanded' : 'collapsed') : undefined,
 
       element_type: element.tagName.toLowerCase(),
 
@@ -227,11 +215,40 @@ export class TrackingService {
           .trim()
           .slice(0, 100) || undefined,
 
-      element_id: element.id || undefined,
+      // element_id: element.id || undefined,
 
       // Sem query string (ex.: ?text= do wa.me) para reduzir cardinalidade.
       element_url: url ? (isHttp ? url.origin + url.pathname : anchor!.href) : undefined,
       link_domain: isHttp ? host : undefined,
+    };
+
+    // Accordion: espera o componente processar o clique e lê o estado REAL.
+    // Remove element_url e link_domain para não poluírem abertura/fechamento de accordion.
+    if (category === 'accordion') {
+      const { element_url: _url, link_domain: _domain, ...accordionBaseData } = baseData;
+
+      setTimeout(() => {
+        const expanded = element.getAttribute('aria-expanded') === 'true';
+
+        const eventData = {
+          event: expanded ? 'abertura_accordion' : 'fechamento_accordion',
+          ...accordionBaseData,
+          accordion_state: expanded ? 'expanded' : 'collapsed',
+        };
+
+        if (isDevMode()) {
+          console.log('TRACKING FINAL:', eventData);
+        }
+
+        window.dataLayer?.push(eventData);
+      }, 50);
+
+      return;
+    }
+
+    const eventData = {
+      event: this.EVENT_BY_CATEGORY[category],
+      ...baseData,
     };
 
     if (isDevMode()) {
