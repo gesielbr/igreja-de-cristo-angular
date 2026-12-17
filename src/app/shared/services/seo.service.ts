@@ -1,5 +1,5 @@
 import { DOCUMENT } from '@angular/common';
-import { Injectable, inject } from '@angular/core';
+import { Injectable, Renderer2, RendererFactory2, inject } from '@angular/core';
 import { Meta, Title } from '@angular/platform-browser';
 
 export interface PageSeo {
@@ -9,8 +9,6 @@ export interface PageSeo {
   image?: string;
   imageAlt?: string;
   noindex?: boolean;
-
-  // Metadados opcionais para páginas específicas.
   keywords?: string;
   revisitAfter?: string;
   twitterSite?: string;
@@ -22,19 +20,19 @@ export class SeoService {
   private readonly titleService = inject(Title);
   private readonly meta = inject(Meta);
   private readonly doc = inject(DOCUMENT);
+  private readonly renderer: Renderer2;
 
   private readonly baseUrl = 'https://www.igrejadecristo.net.br';
-  private readonly defaultImage = `${this.baseUrl}/assets/img/og-image-home.jpg`;
+  private readonly defaultImage = `${this.baseUrl}/assets/img/og-image.png`;
 
   private readonly organizationId = `${this.baseUrl}/#organization`;
   private readonly websiteId = `${this.baseUrl}/#website`;
 
-  /**
-   * Atualiza os metadados da página e limpa os JSON-LD
-   * gerenciados pelo serviço antes de configurar a nova página.
-   *
-   * Os componentes devem chamar update() antes de setJsonLd().
-   */
+  constructor() {
+    const rendererFactory = inject(RendererFactory2);
+    this.renderer = rendererFactory.createRenderer(null, null);
+  }
+
   update(c: PageSeo): void {
     this.clearPageJsonLd();
 
@@ -47,18 +45,16 @@ export class SeoService {
       ? 'noindex, follow'
       : 'index, follow, max-snippet:-1, max-image-preview:large';
 
-    // Título e indexação.
     this.titleService.setTitle(c.title);
 
     this.setMeta('name', 'description', c.description);
     this.setMeta('name', 'robots', robots);
     this.setMeta('name', 'googlebot', robots);
 
-    // Metadados opcionais: não deixar valores antigos em outras páginas.
     this.setOptionalMeta('name', 'keywords', c.keywords);
     this.setOptionalMeta('name', 'revisit-after', c.revisitAfter);
 
-    // Open Graph.
+    // Open Graph
     this.setMeta('property', 'og:type', 'website');
     this.setMeta('property', 'og:site_name', 'Igreja de Cristo');
     this.setMeta('property', 'og:locale', 'pt_BR');
@@ -70,7 +66,7 @@ export class SeoService {
     this.setMeta('property', 'og:image:height', '630');
     this.setMeta('property', 'og:image:alt', imageAlt);
 
-    // Twitter Cards.
+    // Twitter Cards
     this.setMeta('name', 'twitter:card', 'summary_large_image');
     this.setMeta('name', 'twitter:title', c.title);
     this.setMeta('name', 'twitter:description', c.description);
@@ -79,21 +75,21 @@ export class SeoService {
     this.setOptionalMeta('name', 'twitter:site', c.twitterSite);
     this.setOptionalMeta('name', 'twitter:creator', c.twitterCreator);
 
-    // Cores institucionais.
     this.setMeta('name', 'theme-color', '#163b67');
     this.setMeta('name', 'msapplication-TileColor', '#163b67');
 
-    // URL canônica.
     this.setCanonical(url);
   }
 
   /**
-   * Define os dados estruturados globais do site.
-   *
-   * Deve ser chamado depois de update() e antes dos
-   * dados estruturados específicos de cada página.
+   * Chame uma vez no AppComponent (ou antes do setJsonLd da rota).
+   * Só cria se ainda não existir, evitando reescrita desnecessária.
    */
   setGlobalJsonLd(): void {
+    if (this.doc.getElementById('json-ld-global')) {
+      return;
+    }
+
     const jsonLd = {
       '@context': 'https://schema.org',
       '@graph': [
@@ -132,55 +128,37 @@ export class SeoService {
     this.setJsonLd(jsonLd, 'json-ld-global');
   }
 
-  /**
-   * Cria ou atualiza um JSON-LD gerenciado pelo serviço.
-   *
-   * Mantém a assinatura existente para não quebrar
-   * os componentes que já utilizam setJsonLd(data, id).
-   */
   setJsonLd(data: object, id = 'json-ld-page'): void {
     let script = this.doc.getElementById(id) as HTMLScriptElement | null;
 
     if (!script) {
-      script = this.doc.createElement('script');
-      script.id = id;
-      script.type = 'application/ld+json';
-      this.doc.head.appendChild(script);
+      script = this.renderer.createElement('script') as HTMLScriptElement;
+      this.renderer.setAttribute(script, 'id', id);
+      this.renderer.setAttribute(script, 'type', 'application/ld+json');
+      this.renderer.setAttribute(script, 'data-seo-jsonld', 'true');
+      this.renderer.appendChild(this.doc.head, script);
     }
 
-    script.type = 'application/ld+json';
-    script.setAttribute('data-seo-jsonld', 'true');
+    // No SSR e no browser, usar textContent evita problemas com innerHTML
     script.textContent = JSON.stringify(data);
   }
 
-  /**
-   * Remove um JSON-LD específico pelo ID.
-   */
   clearJsonLd(id: string): void {
     const script = this.doc.getElementById(id);
-
     if (script?.getAttribute('data-seo-jsonld') === 'true') {
-      script.remove();
+      this.renderer.removeChild(this.doc.head, script);
     }
   }
 
-  /**
-   * Remove os JSON-LD específicos da página atual,
-   * preservando as entidades globais do site.
-   */
   clearPageJsonLd(): void {
     const scripts = this.doc.head.querySelectorAll<HTMLScriptElement>(
       'script[data-seo-jsonld="true"]:not(#json-ld-global)',
     );
-
-    scripts.forEach((script) => script.remove());
+    scripts.forEach((script) => this.renderer.removeChild(this.doc.head, script));
   }
 
   private setMeta(attribute: 'name' | 'property', key: string, content: string): void {
-    this.meta.updateTag({
-      [attribute]: key,
-      content,
-    });
+    this.meta.updateTag({ [attribute]: key, content });
   }
 
   private setOptionalMeta(attribute: 'name' | 'property', key: string, content?: string): void {
@@ -188,7 +166,6 @@ export class SeoService {
       this.setMeta(attribute, key, content);
       return;
     }
-
     this.meta.removeTag(`${attribute}="${key}"`);
   }
 
@@ -196,11 +173,11 @@ export class SeoService {
     let link = this.doc.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
 
     if (!link) {
-      link = this.doc.createElement('link');
-      link.setAttribute('rel', 'canonical');
-      this.doc.head.appendChild(link);
+      link = this.renderer.createElement('link') as HTMLLinkElement;
+      this.renderer.setAttribute(link, 'rel', 'canonical');
+      this.renderer.appendChild(this.doc.head, link);
     }
 
-    link.setAttribute('href', url);
+    this.renderer.setAttribute(link, 'href', url);
   }
 }
